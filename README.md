@@ -1,10 +1,10 @@
 # sni-router
 
-TCP router that peeks at the TLS ClientHello, picks a backend from the SNI, optionally writes a PROXY v2 header, then copies bytes both ways.
+A TCP router that peeks at the TLS ClientHello, picks a backend from the SNI, optionally writes a PROXY protocol v2 header, then copies bytes both ways. It does not terminate TLS.
 
-Typical path: client → sni-router → HAProxy (certificates) → backends.
+Typical path: client → sni-router → HAProxy (TLS termination) → backends.
 
-One process can listen on many `ip:port` addresses, each with its own routes on top of a shared set. This is meant for a VM with several (floating) IPs.
+One process can listen on multiple `ip:port` addresses, each with its own routes on top of a shared set. This is useful on a VM with several (floating) IPs.
 
 ## Upgrading from v0.2
 
@@ -80,10 +80,12 @@ Startup (and reload) fails on:
 | `port` | Backend port (required, must be `> 0`) |
 | `useRegex` | Treat `domain` as a regular expression |
 | `reverseMatch` | Invert the match (warns if used without `useRegex`) |
-| `useProxy` | Prepend PROXY protocol v2 before the ClientHello |
+| `useProxy` | Prepend a PROXY protocol v2 header to the backend stream |
 | `dialTimeout` | Backend dial timeout in seconds (default `2`) |
 
-TLS with no SNI still uses the TLS routes (`default` if nothing else matches). Broken TLS is closed; it is not sent to `non-tls`.
+TLS routes are checked in order, and the first match wins. Regular expressions use Go's RE2 syntax and are not implicitly anchored; use `^` and `$` when the pattern must match the full SNI.
+
+TLS with no SNI still uses the TLS routes (`default` if nothing else matches). Non-TLS traffic requires a `non-tls` route. Broken TLS is closed; it is not sent to `non-tls`.
 
 The PROXY v2 destination is the address the client connected to on that listener, so HAProxy and xray see which IP was hit. With Docker port mapping (NAT) it would be the container address instead, so run with host networking.
 
@@ -158,10 +160,10 @@ Import `grafana/dashboard.json` for the bundled dashboard. It has a `$listener` 
 
 ## Build and run
 
-Go 1.26.6.
+Install the Go version specified in [`go.mod`](go.mod). Save the configuration example above as `routing.yaml` and adjust its listener and backend addresses.
 
 ```bash
-go test -race ./...
+go test -race -count=1 ./...
 go build -o sni-router ./cmd
 ROUTING_CONFIG_PATH=./routing.yaml ./sni-router
 ```
@@ -170,13 +172,14 @@ Binding ports below 1024 needs root or `CAP_NET_BIND_SERVICE`, e.g. `sudo setcap
 
 ## Docker
 
-Image `ghcr.io/samssh/sni-router` is published on version tags `v*.*.*`.
+Images are published to `ghcr.io/samssh/sni-router` for version tags matching `v*.*.*`. Replace the example image tag below with the release you want to run.
 
 ```bash
 docker run -d --name sni-router --network host \
   -v /etc/sni-router:/etc/sni-router:ro \
   ghcr.io/samssh/sni-router:1.0.0
-docker kill --signal=SIGHUP sni-router   # reload
+
+docker kill --signal=SIGHUP sni-router  # reload the configuration
 ```
 
 - Use `--network host` so listeners bind the VM's real IPs and the PROXY header carries the right destination.
