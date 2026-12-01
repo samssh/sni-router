@@ -62,20 +62,20 @@ listeners:                       # at least one
 | `inheritRoutes` | Default `true`. `false` uses only the listener's own `routes`. |
 | `routes` | Listener routes, same fields as below |
 
-A listener's routes are checked first, then the shared ones. A listener route replaces any shared route with the same `domain`, including `default` and `non-tls`. Each replacement is logged at `debug`.
+A listener's routes are checked first, then the shared ones. A listener route replaces any shared route with the same `domain`, including special routes. Each replacement is logged at `debug`.
 
 Startup (and reload) fails on:
 
 - a listener that ends up without a `default` route (its own or the shared one)
 - a duplicate `addr` (after normalization, so `[2a01:04f8::2]` equals `[2a01:4f8::2]`)
 - an overlap with a wildcard on the same port: `0.0.0.0:443` excludes every other IPv4 listener on 443, and `[::]:443` (dual-stack) excludes every other listener on 443
-- an invalid route, a duplicate `default` / `non-tls` in one list, or an unknown field (typos are not ignored)
+- an invalid route, a duplicate special route in one list, or an unknown field (typos are not ignored)
 
 ### Routes
 
 | Field | Meaning |
 | --- | --- |
-| `domain` | Exact SNI, a regex when `useRegex` is true, or the special names `default` and `non-tls` |
+| `domain` | Exact SNI, a regex when `useRegex` is true, or the special names `default`, `no-sni`, and `non-tls` |
 | `host` | Backend host (default `127.0.0.1`) |
 | `port` | Backend port (required, must be `> 0`) |
 | `useRegex` | Treat `domain` as a regular expression |
@@ -85,7 +85,7 @@ Startup (and reload) fails on:
 
 TLS routes are checked in order, and the first match wins. Regular expressions use Go's RE2 syntax and are not implicitly anchored; use `^` and `$` when the pattern must match the full SNI.
 
-TLS with no SNI still uses the TLS routes (`default` if nothing else matches). Non-TLS traffic requires a `non-tls` route. Broken TLS is closed; it is not sent to `non-tls`.
+Set `domain: no-sni` to route TLS clients whose ClientHello omits the SNI extension. This route takes precedence over regex and reverse matches. If omitted, the router matches the empty name against the TLS routes as before, falling back to `default`. Non-TLS traffic requires a `non-tls` route. Broken TLS is closed; it is not sent to `non-tls`.
 
 The PROXY v2 destination is the address the client connected to on that listener, so HAProxy and xray see which IP was hit. With Docker port mapping (NAT) it would be the container address instead, so run with host networking.
 
@@ -133,7 +133,7 @@ Prometheus scrapes `http://<host>:9113/metrics`.
 
 The inbound, outbound and `connection_errors_total` series carry `listener="ip:port"`. SNI labels on parse and outbound series are `present`, `empty`, or `error`, not hostnames.
 
-Outbound series also carry `route`: the `domain` of the route the connection matched (the regex itself for `useRegex` routes, `default` or `non-tls` for those two). It tells the names in your config apart, for example an old name clients are migrating away from, while an SNI that matches no route still lands in `default`, so the number of series stays bounded by the config.
+Outbound series also carry `route`: the `domain` of the route the connection matched (the regex itself for `useRegex` routes, the configured name for special routes). It tells the names in your config apart, for example an old name clients are migrating away from, while an SNI that matches no route still lands in `default`, so the number of series stays bounded by the config.
 
 ```promql
 sum by (route) (rate(sni_router_outbound_connections_total[1h]))

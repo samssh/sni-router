@@ -131,6 +131,27 @@ func TestListenerRoutesBySNI(t *testing.T) {
 	})
 }
 
+func TestListenerRoutesWithoutSNI(t *testing.T) {
+	backend := startTLSBackend(t, "no-sni")
+	host, port := backendRoute(t, backend)
+	addr := startTestRouter(t, []routing.Route{
+		{Domain: "no-sni", Host: host, Port: port},
+		{Domain: "default", Port: 1},
+	})
+	client := routerHTTPClient(addr, "")
+	defer client.CloseIdleConnections()
+	// TLS clients omit SNI for an IP address.
+	resp, err := client.Get("https://127.0.0.1/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || string(body) != "no-sni" {
+		t.Fatalf("body = %q, err = %v", body, err)
+	}
+}
+
 func TestListenerConcurrentClients(t *testing.T) {
 	backend := startTLSBackend(t, "ok")
 	host, port := backendRoute(t, backend)

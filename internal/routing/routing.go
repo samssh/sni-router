@@ -24,6 +24,7 @@ type Route struct {
 }
 
 type SNIRouter struct {
+	noSNIRoute   *Route
 	nonTlsRoute  *Route
 	defaultRoute *Route
 	Routes       []Route
@@ -40,8 +41,7 @@ func NewSNIRouter(allRoutes []Route) (*SNIRouter, error) {
 	return s, nil
 }
 
-// Prepare checks routes, fills defaults, compiles regexes and rejects a duplicate default or
-// non-tls, without requiring a default route. NewSNIRouter reuses prepared routes as they are,
+// Prepare checks routes, fills defaults, compiles regexes and rejects duplicate special routes, without requiring a default route. NewSNIRouter reuses prepared routes as they are,
 // so routes shared by several routers are compiled and warned about once.
 func Prepare(routes []Route) ([]Route, error) {
 	out := make([]Route, 0, len(routes))
@@ -81,7 +81,7 @@ func prepare(route Route) (Route, error) {
 		}
 		route.compiled = re
 	}
-	if route.ReverseMatch && !route.UseRegex && route.Domain != "default" && route.Domain != "non-tls" {
+	if route.ReverseMatch && !route.UseRegex && route.Domain != "default" && route.Domain != "non-tls" && route.Domain != "no-sni" {
 		slog.Warn("reverseMatch without useRegex matches every other name", "domain", route.Domain)
 	}
 	route.prepared = true
@@ -99,6 +99,11 @@ func build(allRoutes []Route) (*SNIRouter, error) {
 			return nil, err
 		}
 		switch route.Domain {
+		case "no-sni":
+			if s.noSNIRoute != nil {
+				return nil, fmt.Errorf("duplicate no-sni route")
+			}
+			s.noSNIRoute = &route
 		case "non-tls":
 			if s.nonTlsRoute != nil {
 				return nil, fmt.Errorf("duplicate non-tls route")
@@ -117,14 +122,16 @@ func build(allRoutes []Route) (*SNIRouter, error) {
 	return s, nil
 }
 
-// Match returns the route a connection takes: the first matching route, the non-tls route for
-// non-tls traffic, otherwise the default route.
+// Match handles non-TLS and optional no-SNI routing before checking ordered TLS routes.
 func (s *SNIRouter) Match(sniValue string, isTls bool) (*Route, error) {
 	if !isTls {
 		if s.nonTlsRoute == nil {
 			return nil, fmt.Errorf("no non-tls route for non-tls connection")
 		}
 		return s.nonTlsRoute, nil
+	}
+	if sniValue == "" && s.noSNIRoute != nil {
+		return s.noSNIRoute, nil
 	}
 	for i := range s.Routes {
 		route := &s.Routes[i]
@@ -142,15 +149,6 @@ func (s *SNIRouter) Match(sniValue string, isTls bool) (*Route, error) {
 		}
 	}
 	return s.defaultRoute, nil
-}
-
-func (s *SNIRouter) Route(sniValue string, isTls bool) (bool, string, time.Duration, error) {
-	route, err := s.Match(sniValue, isTls)
-	if err != nil {
-		return false, "", 0, err
-	}
-	useProxy, addr, timeout := route.Destination()
-	return useProxy, addr, timeout, nil
 }
 
 // Destination returns whether to send a PROXY header, the backend address and the dial timeout.

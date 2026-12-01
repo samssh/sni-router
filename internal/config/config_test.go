@@ -31,10 +31,11 @@ func wantParseError(t *testing.T, content, wantSubstr string) {
 
 func routeAddr(t *testing.T, l Listener, sni string) string {
 	t.Helper()
-	_, addr, _, err := l.Router.Route(sni, true)
+	route, err := l.Router.Match(sni, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, addr, _ := route.Destination()
 	return addr
 }
 
@@ -157,10 +158,11 @@ listeners:
 	if got := routeAddr(t, l, "other.example.com"); got != "10.0.0.9:443" {
 		t.Fatalf("overridden default = %q", got)
 	}
-	_, addr, _, err := l.Router.Route("", false)
+	route, err := l.Router.Match("", false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, addr, _ := route.Destination()
 	if addr != "10.0.0.9:8080" {
 		t.Fatalf("overridden non-tls = %q", addr)
 	}
