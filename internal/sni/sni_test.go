@@ -68,6 +68,12 @@ func TestExtractSNI(t *testing.T) {
 	// ClientHello with empty extensions (no SNI).
 	noSNI := buildClientHelloWithoutSNI()
 
+	partialLength := append(buildClientHelloWithoutSNI(), 0)
+	partialLength[4]++
+	partialLength[8]++
+	incomplete := buildClientHelloWithoutSNI()
+	incomplete[8]++
+
 	tests := []struct {
 		name      string
 		input     []byte
@@ -109,6 +115,12 @@ func TestExtractSNI(t *testing.T) {
 			input:   noSNI,
 			wantSNI: "",
 			wantTLS: true,
+		},
+		{
+			name: "partial extensions length", input: partialLength, wantErr: true,
+		},
+		{
+			name: "incomplete handshake", input: incomplete, wantErr: true,
 		},
 		{
 			name:    "malformed lengths return error",
@@ -208,12 +220,12 @@ func buildClientHelloWithoutSNI() []byte {
 	// Minimal ClientHello: handshake record, no extensions.
 	// handshake: type=1, length=43 (2 ver + 32 random + 1 sid + 2 cipher len + 2 cipher + 1 comp)
 	handshake := []byte{0x01, 0x00, 0x00, 0x29}
-	handshake = append(handshake, 0x03, 0x03)       // version
+	handshake = append(handshake, 0x03, 0x03)          // version
 	handshake = append(handshake, make([]byte, 32)...) // random
-	handshake = append(handshake, 0x00)             // session id len
-	handshake = append(handshake, 0x00, 0x02)       // cipher suites len
-	handshake = append(handshake, 0x00, 0x2f)       // TLS_RSA_WITH_AES_128_CBC_SHA
-	handshake = append(handshake, 0x01, 0x00)       // compression methods
+	handshake = append(handshake, 0x00)                // session id len
+	handshake = append(handshake, 0x00, 0x02)          // cipher suites len
+	handshake = append(handshake, 0x00, 0x2f)          // TLS_RSA_WITH_AES_128_CBC_SHA
+	handshake = append(handshake, 0x01, 0x00)          // compression methods
 	// no extensions
 
 	recordLen := len(handshake)

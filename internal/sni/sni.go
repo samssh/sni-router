@@ -74,18 +74,24 @@ func ExtractSNI(r *bufio.Reader, metrics *monitoring.Metrics) (sniValue string, 
 	pos += 1 + compressionMethodsLen
 
 	// Extensions length
-	if pos+2 > len(data) {
+	if pos == len(data) {
 		return "", true, nil
+	}
+	if pos+2 > len(data) {
+		return "", false, fmt.Errorf("truncated client hello")
 	}
 	extensionsLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
 	pos += 2
 
 	extensionsEnd := pos + extensionsLen
-	if extensionsEnd > len(data) {
+	if extensionsEnd != len(data) {
 		return "", false, fmt.Errorf("malformed client hello extensions")
 	}
 
-	for pos+4 <= extensionsEnd {
+	for pos < extensionsEnd {
+		if extensionsEnd-pos < 4 {
+			return "", false, fmt.Errorf("truncated extension header")
+		}
 		extType := binary.BigEndian.Uint16(data[pos : pos+2])
 		extLen := int(binary.BigEndian.Uint16(data[pos+2 : pos+4]))
 		pos += 4
@@ -140,7 +146,7 @@ func peekTLSHandshake(r *bufio.Reader) ([]byte, error) {
 		more, err := r.Peek(need + 5)
 		if err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				return assembled, nil
+				return nil, fmt.Errorf("truncated client hello: %w", err)
 			}
 			return nil, fmt.Errorf("failed to peek client hello: %w", err)
 		}
@@ -159,7 +165,10 @@ func peekTLSHandshake(r *bufio.Reader) ([]byte, error) {
 		assembled = append(assembled, full[need-nextLen:need]...)
 		gotPayload += nextLen
 	}
-	return assembled, nil
+	if gotPayload < wantPayload {
+		return nil, fmt.Errorf("truncated client hello")
+	}
+	return assembled[:5+wantPayload], nil
 }
 
 func validateSNI(serverName string) error {

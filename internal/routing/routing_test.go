@@ -21,6 +21,7 @@ func TestRoute(t *testing.T) {
 		{Domain: `.*\.internal\.example\.com`, Host: "10.0.0.2", Port: 443, UseRegex: true},
 		{Domain: "blocked.example.com", Host: "10.0.0.3", Port: 9, ReverseMatch: true, UseProxy: true},
 		{Domain: "non-tls", Port: 8080, UseProxy: false},
+		{Domain: "no-sni", Port: 8444},
 		{Domain: "default", Host: "10.0.0.9", Port: 443},
 	})
 
@@ -30,7 +31,6 @@ func TestRoute(t *testing.T) {
 		isTLS     bool
 		wantProxy bool
 		wantAddr  string
-		wantErr   bool
 	}{
 		{
 			name:      "exact domain match",
@@ -61,6 +61,9 @@ func TestRoute(t *testing.T) {
 			wantAddr:  "10.0.0.9:443",
 		},
 		{
+			name: "no-sni overrides reverse match", isTLS: true, wantAddr: "127.0.0.1:8444",
+		},
+		{
 			name:      "non-tls route",
 			sni:       "",
 			isTLS:     false,
@@ -71,16 +74,11 @@ func TestRoute(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			useProxy, addr, _, err := router.Route(tt.sni, tt.isTLS)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected error")
-				}
-				return
-			}
+			route, err := router.Match(tt.sni, tt.isTLS)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
+			useProxy, addr, _ := route.Destination()
 			if useProxy != tt.wantProxy {
 				t.Fatalf("useProxy = %v, want %v", useProxy, tt.wantProxy)
 			}
@@ -97,10 +95,11 @@ func TestRouteFirstMatchWins(t *testing.T) {
 		{Domain: "app.example.com", Host: "10.0.0.2", Port: 2},
 		{Domain: "default", Host: "10.0.0.9", Port: 443},
 	})
-	_, addr, _, err := router.Route("app.example.com", true)
+	route, err := router.Match("app.example.com", true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, addr, _ := route.Destination()
 	if addr != "10.0.0.1:1" {
 		t.Fatalf("addr = %q, want first matching route", addr)
 	}
@@ -111,10 +110,11 @@ func TestEmptyHostDefaultsToLocalhost(t *testing.T) {
 		{Domain: "app.example.com", Port: 9443},
 		{Domain: "default", Port: 443},
 	})
-	_, addr, _, err := router.Route("app.example.com", true)
+	route, err := router.Match("app.example.com", true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, addr, _ := route.Destination()
 	if addr != "127.0.0.1:9443" {
 		t.Fatalf("addr = %q, want 127.0.0.1:9443", addr)
 	}
@@ -124,7 +124,7 @@ func TestNonTLSMissingRoute(t *testing.T) {
 	router := mustRouter(t, []Route{
 		{Domain: "default", Host: "10.0.0.9", Port: 443},
 	})
-	_, _, _, err := router.Route("", false)
+	_, err := router.Match("", false)
 	if err == nil {
 		t.Fatal("expected error when non-tls route is missing")
 	}
@@ -158,10 +158,11 @@ func TestCompiledRegexIsReused(t *testing.T) {
 	if router.Routes[0].compiled == nil {
 		t.Fatal("expected regex to be compiled at construction")
 	}
-	_, addr, _, err := router.Route("prom.example.com", true)
+	route, err := router.Match("prom.example.com", true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, addr, _ := route.Destination()
 	if addr != "10.0.0.1:8443" {
 		t.Fatalf("addr = %q", addr)
 	}
@@ -176,6 +177,7 @@ func TestInvalidRouteConfig(t *testing.T) {
 		{name: "empty domain", routes: []Route{{Domain: "", Port: 443}, {Domain: "default", Port: 443}}, want: "empty domain"},
 		{name: "port zero", routes: []Route{{Domain: "app.example.com", Port: 0}, {Domain: "default", Port: 443}}, want: "invalid port"},
 		{name: "duplicate default", routes: []Route{{Domain: "default", Port: 443}, {Domain: "default", Port: 8443}}, want: "duplicate default"},
+		{name: "duplicate no-sni", routes: []Route{{Domain: "no-sni", Port: 80}, {Domain: "no-sni", Port: 8080}}, want: "duplicate no-sni"},
 		{name: "duplicate non-tls", routes: []Route{{Domain: "non-tls", Port: 80}, {Domain: "non-tls", Port: 8080}, {Domain: "default", Port: 443}}, want: "duplicate non-tls"},
 	}
 	for _, tt := range tests {
@@ -196,17 +198,19 @@ func TestDialTimeoutDefaultAndOverride(t *testing.T) {
 		{Domain: "slow.example.com", Host: "10.0.0.1", Port: 443, DialTimeout: 3},
 		{Domain: "default", Host: "10.0.0.9", Port: 443},
 	})
-	_, _, timeout, err := router.Route("slow.example.com", true)
+	route, err := router.Match("slow.example.com", true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _, timeout := route.Destination()
 	if timeout != 3*time.Second {
 		t.Fatalf("timeout = %s, want 3s", timeout)
 	}
-	_, _, timeout, err = router.Route("other.example.com", true)
+	route, err = router.Match("other.example.com", true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _, timeout = route.Destination()
 	if timeout != DefaultDialTimeoutSeconds*time.Second {
 		t.Fatalf("default timeout = %s, want %ds", timeout, DefaultDialTimeoutSeconds)
 	}
